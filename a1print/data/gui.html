@@ -1,0 +1,752 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>A1 連続印刷</title>
+<style>
+:root{color-scheme:light;--ink:#1d2b26;--muted:#66756e;--faint:#8b9891;--line:#dfe6e1;--accent:#16634b;--accent-soft:#e3efe8;--paper:#fff;--bg:#f2f5f2;
+  --warn:#7a5b12;--warn-soft:#fbf3dc;--err:#9a3328;--err-soft:#fdecea;--run:#1f5a8a;--run-soft:#e5eff8;--radius:14px}
+*{box-sizing:border-box}[hidden]{display:none!important}
+body{margin:0;background:var(--bg);color:var(--ink);font:14px/1.6 system-ui,-apple-system,"Noto Sans JP",sans-serif}
+h1,h2,h3,p{margin:0}h2{font-size:16px;font-weight:700}
+.muted{color:var(--muted)}.small{font-size:12.5px}.name{font-weight:600;overflow-wrap:anywhere}
+
+/* Status bar: always answers "what is the printer queue doing right now?" */
+.bar{position:sticky;top:0;z-index:5;background:rgba(255,255,255,.94);backdrop-filter:blur(6px);border-bottom:1px solid var(--line)}
+.bar-inner{max-width:1180px;margin:auto;padding:12px 24px;display:grid;grid-template-columns:auto minmax(0,1fr) auto;gap:20px;align-items:center}
+.brand{font-weight:800;letter-spacing:-.02em;font-size:16px;white-space:nowrap}.brand small{display:block;font-size:11px;font-weight:600;color:var(--accent);letter-spacing:.12em}
+.now{display:flex;align-items:center;gap:12px;min-width:0}.now p{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.pill{display:inline-flex;align-items:center;gap:6px;font-size:12px;font-weight:700;border-radius:99px;padding:4px 11px;white-space:nowrap;background:#eceff0;color:#47524d}
+.pill::before{content:"";width:7px;height:7px;border-radius:50%;background:currentColor}
+.pill.tone-ok{background:var(--accent-soft);color:var(--accent)}.pill.tone-run{background:var(--run-soft);color:var(--run)}
+.pill.tone-run::before{animation:pulse 1.4s infinite}.pill.tone-err{background:var(--err-soft);color:var(--err)}
+@keyframes pulse{50%{opacity:.25}}
+.meter{display:flex;align-items:center;gap:12px}.meter strong{font-size:20px;font-variant-numeric:tabular-nums}.meter small{color:var(--muted)}
+progress{width:140px;height:8px;accent-color:var(--accent)}
+
+main{max-width:1180px;margin:auto;padding:22px 24px 60px}
+.alerts>*{margin-bottom:14px}
+.error{background:var(--err-soft);color:var(--err);padding:12px 16px;border-radius:10px;overflow-wrap:anywhere;font-weight:600}
+.notice{background:var(--warn-soft);color:var(--warn);padding:12px 16px;border-radius:10px;font-size:13px;overflow-wrap:anywhere}
+.layout{display:grid;grid-template-columns:minmax(0,1fr) 340px;gap:20px;align-items:start}
+.flow{display:flex;flex-direction:column;gap:16px}.flow.running #progressCard{order:-1}
+.side{display:flex;flex-direction:column;gap:16px}
+.card{background:var(--paper);border:1px solid var(--line);border-radius:var(--radius);padding:20px}
+.cardhead{display:flex;justify-content:space-between;align-items:center;gap:12px;margin-bottom:14px}
+.cardhead .muted{font-size:12.5px}
+
+/* Steps */
+.step{display:flex;align-items:center;gap:10px}
+.num{display:inline-grid;place-items:center;width:26px;height:26px;border-radius:50%;border:2px solid var(--line);font-size:13px;font-weight:700;color:var(--faint);flex-shrink:0}
+.card.current{border-color:var(--accent);box-shadow:0 0 0 3px var(--accent-soft)}
+.card.current .num{border-color:var(--accent);color:var(--accent)}
+.card.done .num{background:var(--accent);border-color:var(--accent);color:#fff;font-size:0}
+.card.done .num::after{content:"✓";font-size:14px}
+
+/* Controls */
+button,.filelabel{white-space:nowrap;border:1px solid var(--line);background:#fff;color:var(--ink);border-radius:9px;padding:8px 13px;font:inherit;font-size:13px;font-weight:600;cursor:pointer;display:inline-flex;align-items:center;justify-content:center;gap:6px}
+button:hover:not(:disabled),.filelabel:hover{background:#eef3ef}button:disabled{cursor:not-allowed;opacity:.4}
+.primary{background:var(--accent);border-color:var(--accent);color:#fff}.primary:hover:not(:disabled){background:#10503c}
+.big{width:100%;padding:13px;font-size:15px}
+.danger{color:var(--err);border-color:#efc9c3}.danger:hover:not(:disabled){background:var(--err-soft)}
+.ghost{border-color:transparent;background:transparent;padding:5px 8px;color:var(--muted)}
+button:focus-visible,.filelabel:focus-visible,input:focus-visible,select:focus-visible,summary:focus-visible{outline:3px solid #8cc3aa;outline-offset:2px}
+select,input[type=number],.formfield input{padding:7px 9px;border:1px solid var(--line);border-radius:8px;font:inherit;font-size:13px;background:#fff;color:var(--ink);max-width:100%}
+input[type=number]{width:64px}input[type=checkbox]{accent-color:var(--accent);width:17px;height:17px;flex-shrink:0;margin:2px 0 0}
+input[type=file]{display:none}
+.check{display:flex;gap:9px;align-items:flex-start;font-size:13px;cursor:pointer}
+.formfield{display:block;font-size:12.5px;margin-top:10px;color:var(--muted)}.formfield input,.formfield select{display:block;width:100%;margin-top:3px}
+details>summary{cursor:pointer;font-weight:600;list-style:none;display:flex;align-items:center;gap:8px}
+details>summary::-webkit-details-marker{display:none}
+details>summary::before{content:"›";display:inline-block;transition:transform .15s;color:var(--faint);font-size:18px;line-height:1}
+details[open]>summary::before{transform:rotate(90deg)}
+
+/* Step 1: reservations */
+.drop{border:1.5px dashed #b9ccbf;border-radius:12px;background:#f8fbf8;padding:22px;text-align:center;display:flex;flex-direction:column;align-items:center;gap:8px}
+.drop.drag{background:var(--accent-soft);border-color:var(--accent)}
+.drop.compact{flex-direction:row;justify-content:space-between;padding:10px 14px;text-align:left}
+.entry{display:grid;grid-template-columns:24px minmax(0,1fr) auto auto;align-items:center;gap:6px 12px;padding:12px 0;border-top:1px solid var(--line)}
+.entry:first-child{border-top:0}#entries{margin-top:12px}
+.index{font-size:12px;color:var(--faint);font-variant-numeric:tabular-nums;text-align:center}
+.copies{display:flex;align-items:center;gap:6px;font-size:12.5px;color:var(--muted)}
+.controls{display:flex;gap:2px}
+.entrysettings{grid-column:2/-1;display:flex;gap:8px 14px;flex-wrap:wrap;align-items:flex-end}
+.entrysettings>label{font-size:11.5px;color:var(--muted);display:flex;flex-direction:column;gap:2px}
+.entrymapping{display:flex;gap:8px;flex-wrap:wrap;align-items:flex-end;flex-basis:100%;padding:8px 10px;background:#f6f8f6;border-radius:8px}
+.entrymapping label{font-size:11.5px;color:var(--muted);display:flex;flex-direction:column;gap:2px}
+.tag{font-size:11.5px;color:var(--muted);background:#f0f3f1;border-radius:6px;padding:2px 8px}
+.tag.fil{display:inline-flex;align-items:center;gap:5px;margin:2px 4px 0 0}.tag.fil .swatch{width:11px;height:11px}
+.advice{flex-basis:100%;display:flex;flex-direction:column;gap:6px}.advice .notice{padding:7px 10px}
+.suggest{display:flex;gap:10px;align-items:center;flex-wrap:wrap;padding:7px 10px;background:var(--accent-soft);border-radius:8px;font-size:12.5px}
+.empty{text-align:center;color:var(--muted);padding:18px 0;font-size:13px}
+
+/* Step 2: verify + forecast + plates */
+.verifyrow{display:flex;gap:12px;align-items:center;flex-wrap:wrap}
+.stats{display:grid;grid-template-columns:repeat(auto-fit,minmax(120px,1fr));gap:10px;margin-top:14px}
+.stat{background:#f6f8f6;border-radius:10px;padding:10px 12px}.stat span{display:block;font-size:11.5px;color:var(--muted)}.stat b{font-size:17px;font-variant-numeric:tabular-nums}
+.stat.wide{grid-column:1/-1}
+.forecastnote{font-size:12.5px;color:var(--muted);margin-top:10px}
+.job{display:grid;grid-template-columns:24px 72px minmax(0,1fr) auto;gap:12px;align-items:center;padding:10px 0;border-top:1px solid var(--line)}
+.job:first-child{border-top:0}#jobs{margin-top:10px}
+.thumb{width:72px;height:54px;border-radius:8px;background:#eef2ef;object-fit:contain}
+.jobstate{font-size:12px;font-weight:700;border-radius:99px;padding:3px 10px;white-space:nowrap;background:#eef1ef;color:var(--muted)}
+.jobstate.printing{background:var(--run-soft);color:var(--run)}.jobstate.finished{background:var(--accent-soft);color:var(--accent)}.jobstate.error{background:var(--err-soft);color:var(--err)}
+.job.printing{background:linear-gradient(90deg,var(--run-soft),transparent 60%)}
+
+/* Step 3: start */
+.checks{display:flex;flex-direction:column;gap:10px;margin:4px 0 14px}
+.physical{border:1px solid var(--line);border-radius:10px;padding:12px 14px;background:#fbfcfb}
+.blockers{list-style:none;padding:0;margin:10px 0 0;font-size:12.5px;color:var(--warn)}
+.blockers li::before{content:"・"}
+.subtle{font-size:12px;color:var(--muted);margin-top:8px}
+
+/* Side cards */
+.kv{display:grid;grid-template-columns:auto 1fr;gap:4px 14px;font-size:13px}.kv dt{color:var(--muted)}.kv dd{margin:0;font-variant-numeric:tabular-nums}
+.slot{display:flex;align-items:center;gap:8px;padding:6px 0;font-size:12.5px;border-top:1px solid var(--line)}.slot:first-child{border-top:0}
+.swatch{display:inline-block;width:16px;height:16px;border-radius:50%;border:1px solid rgba(0,0,0,.15);flex-shrink:0;background:repeating-linear-gradient(45deg,#eee 0 3px,#fff 3px 6px)}
+.mappingrow{display:flex;align-items:center;justify-content:space-between;gap:10px;margin-top:8px;font-size:13px}.mappingrow select{min-width:0;flex:1}
+.segmented{display:grid;grid-template-columns:1fr 1fr;border:1px solid var(--line);border-radius:9px;overflow:hidden}
+.segmented button{border:0;border-radius:0;font-weight:600}.segmented button.on{background:var(--accent);color:#fff}
+.swapfile{display:flex;justify-content:space-between;align-items:center;gap:10px}
+.ok{color:var(--accent)}.bad{color:var(--err)}
+.section{margin-top:14px;padding-top:14px;border-top:1px solid var(--line)}
+.stack{display:flex;flex-direction:column;gap:8px;margin-top:10px}
+.recoveryrow{display:flex;gap:8px;padding:5px 0;font-size:13px}.recoveryrow span{overflow-wrap:anywhere}
+.dataitem{padding:12px 0;border-top:1px solid var(--line)}.dataitem:first-child{border-top:0}
+.dataitem details{margin-top:6px;font-size:12.5px}
+footer{font-size:12px;color:var(--faint);margin-top:24px;text-align:center}
+
+@media(max-width:900px){
+  .layout{grid-template-columns:1fr}.bar-inner{grid-template-columns:1fr auto;padding:10px 16px}.now{grid-column:1/-1;grid-row:2}
+  main{padding:16px}progress{width:90px}.entry{grid-template-columns:22px minmax(0,1fr) auto}.controls{grid-column:2/-1;justify-content:flex-end}
+  .job{grid-template-columns:22px 56px minmax(0,1fr)}.job .jobstate{grid-column:3;justify-self:start}.thumb{width:56px;height:42px}
+}
+</style>
+</head>
+<body>
+<div class="bar">
+  <div class="bar-inner">
+    <div class="brand"><small>A1 / TL-SWAP</small>連続印刷</div>
+    <div class="now"><span id="phase" class="pill">予約編集中</span><p id="message" class="small muted" role="status" aria-live="polite"></p></div>
+    <div class="meter">
+      <div><strong id="done">0</strong><small> / <span id="total">0</span> 枚</small></div>
+      <progress id="progress" max="1" value="0" aria-label="印刷の進捗"></progress>
+      <button id="stop" class="danger" title="投入済みの印刷・Swapは止まりません" disabled>以降を停止</button>
+    </div>
+  </div>
+</div>
+<main>
+  <div class="alerts">
+    <div id="error" class="error" role="alert" hidden></div>
+    <div id="diagnostic" class="notice" role="status" hidden></div>
+    <section id="recoveryCard" class="card" hidden>
+      <div class="cardhead"><h2>前回の実行が途中で終わっています</h2><span id="recoveryState" class="muted"></span></div>
+      <p class="small muted">完了したプレートは再印刷しません。<b>結果不明</b>のものは本体で確認し、もう一度印刷するものだけチェックしてください。現在の予約は置き換わります。</p>
+      <div id="recoveryJobs" class="stack"></div>
+      <p id="recoverySwaps" class="subtle"></p>
+      <div class="stack"><button id="requeue" class="primary">残りを予約に戻す</button></div>
+    </section>
+  </div>
+
+  <div class="layout">
+    <div id="flow" class="flow">
+      <section id="step1" class="card">
+        <div class="cardhead"><div class="step"><span class="num">1</span><h2>印刷するもの</h2></div><span id="entrycount" class="muted">0件</span></div>
+        <div id="drop" class="drop">
+          <div><strong>3MF・STLをドロップ（ページのどこでも可）</strong><div id="inputhint" class="small muted">スライス済み .gcode.3mf（Swapを含まない通常の終了G-code）</div></div>
+          <label class="filelabel" tabindex="0" id="filelabel">＋ ファイルを選ぶ<input id="files" type="file" accept=".stl,.3mf" multiple></label>
+        </div>
+        <div id="entries"></div>
+        <p id="profilehint" class="subtle"></p>
+      </section>
+
+      <section id="step2" class="card">
+        <div class="cardhead"><div class="step"><span class="num">2</span><h2>準備・検証と見積もり</h2></div><span id="jobcount" class="muted"></span></div>
+        <div class="verifyrow">
+          <button id="prepare">準備・検証</button>
+          <span class="small muted">スライス・検証だけ行い、プリンタには接続しません。</span>
+        </div>
+        <label class="check" style="margin-top:12px"><input id="autoverify" type="checkbox"><span>スライス済み3MFは追加・変更のあと自動で検証する<br><span class="muted small">オフラインの検証だけを行い、プリンタへの接続も印刷開始もしません。STL・未スライスの入力がある場合は手動で検証します。</span></span></label>
+        <p id="verifyhint" class="subtle"></p>
+        <div id="forecast"></div>
+      </section>
+
+      <section id="step3" class="card">
+        <div class="cardhead"><div class="step"><span class="num">3</span><h2>開始</h2></div></div>
+        <div class="checks">
+          <label class="check physical"><input id="confirmed" type="checkbox"><span><b>実機を確認しました</b><br><span class="muted small">TL-Swapの設置・空プレートの補充・装填済みの空プレートがあること。装填成功や造形品質は自動検知しません。</span></span></label>
+          <label class="check"><input id="swaplast" type="checkbox"><span>最後の印刷後もSwapして取り出す</span></label>
+          <label class="check"><input id="handoff" type="checkbox"><span>いま印刷中のジョブが終わってから開始する</span></label>
+          <label id="currentSwapField" class="formfield" hidden>いま印刷中のジョブにSwapは含まれていますか？
+            <select id="currentSwap" aria-label="現在の印刷のSwap設定">
+              <option value="">選択してください</option>
+              <option value="none">含まれていない（終了後にSwapしてから開始）</option>
+              <option value="embedded">含まれている（そのまま開始）</option>
+            </select>
+          </label>
+          <label class="check"><input id="notify" type="checkbox"><span>完了・停止・エラーをデスクトップ通知する<br><span class="muted small">このタブを開いている間だけ通知します。タブの題名にも進捗を表示します。</span></span></label>
+        </div>
+        <button id="start" class="big primary" disabled>印刷を開始</button>
+        <ul id="startBlockers" class="blockers"></ul>
+        <p class="subtle">エラー・一時停止・通信断では次を投入しません。印刷中はこのコマンドを動かしたまま、PCのスリープを避けてください。</p>
+      </section>
+
+      <section id="progressCard" class="card">
+        <div class="cardhead"><h2>プレート</h2><span id="jobsummary" class="muted"></span></div>
+        <div id="jobs"></div>
+      </section>
+
+      <section id="watchCard" class="card" hidden>
+        <div class="cardhead"><h2>スライス出力フォルダ</h2><span id="watchCount" class="muted"></span></div>
+        <p id="watchFolders" class="small muted"></p>
+        <p id="watchError" class="notice" hidden></p>
+        <div id="watchData"></div>
+        <p class="subtle">安定した3MFを検証して自動で予約に追加します（同じファイルは1回だけ）。再印刷は各データの「再印刷を予約」から。</p>
+      </section>
+    </div>
+
+    <aside class="side">
+      <section class="card">
+        <div class="cardhead"><h2>プリンタ</h2><button id="status">状態を取得</button></div>
+        <div id="telemetry" class="small muted">未取得（取得しても印刷は始まりません）</div>
+        <p id="statusdate" class="subtle"></p>
+        <div id="amsBlock" class="section" hidden>
+          <h3 class="small muted">AMS Lite</h3>
+          <div id="amsInventory"></div>
+          <p id="amsdate" class="subtle"></p>
+        </div>
+      </section>
+
+      <section class="card">
+        <div class="cardhead"><h2>フィラメント</h2></div>
+        <div class="segmented" role="group" aria-label="フィラメント供給元">
+          <button id="sourceExternal" aria-pressed="false">外部スプール</button>
+          <button id="sourceAms" aria-pressed="false">AMS Lite</button>
+        </div>
+        <div id="amsSettings" hidden>
+          <p class="subtle">Studioのフィラメント番号ごとに使うスロットを選択。「共通設定」の予約に適用されます。行数は予約が使う番号に合わせて表示します。</p>
+          <div id="amsMappings"></div>
+          <div class="controls" style="margin-top:10px;gap:6px"><button id="addFilament">＋ 番号を追加</button><button id="removeFilament">末尾を削除</button></div>
+        </div>
+      </section>
+
+      <section class="card">
+        <div class="cardhead"><h2>TL-Swap</h2><span id="swapstate" class="small"></span></div>
+        <div class="swapfile">
+          <p id="swapname" class="name small"></p>
+          <label class="filelabel" id="swaplabel" tabindex="0">変更<input id="swapfile" type="file" accept=".3mf"></label>
+        </div>
+        <details class="section">
+          <summary>Swapだけ実行する</summary>
+          <div class="stack">
+            <label class="check"><input id="swapConfirmed" type="checkbox"><span>設置・空プレート・開始位置（Z中ほど）を確認しました</span></label>
+            <button id="swapnow">今すぐSwap</button>
+            <button id="swaplater">いまの印刷が終わったらSwap</button>
+            <p class="subtle">「終わったら」はSwapを含まない印刷にだけ使います。</p>
+          </div>
+        </details>
+      </section>
+
+      <section class="card">
+        <details id="profileDetails">
+          <summary>STL用スライサー設定</summary>
+          <p class="subtle">3MFだけなら不要です。このPC上のパスを入力してください。</p>
+          <label class="formfield">使用する設定<select id="profileSelect"></select></label>
+          <p id="profileOverride" class="notice small" hidden></p>
+          <label class="formfield">設定名<input id="profileName" placeholder="0.4 mm / PLA / 標準" maxlength="100"></label>
+          <label class="formfield">Bambu Studio実行ファイル<input id="profileExecutable" placeholder="bambu-studio"></label>
+          <label class="formfield">Machine JSON<input id="profileMachine" placeholder="/path/to/a1-standard.json"></label>
+          <label class="formfield">Process JSON<input id="profileProcess" placeholder="/path/to/process.json"></label>
+          <label class="formfield">Filament JSON<input id="profileFilament" placeholder="/path/to/filament.json"></label>
+          <div class="stack"><button id="profileSave">保存して使用</button></div>
+        </details>
+      </section>
+    </aside>
+  </div>
+  <footer>このPCのループバックだけで動作します。追加したファイルはコピーを使い、元のファイルは変更しません。</footer>
+</main>
+<script>
+const token = '__TOKEN__';
+const $ = id => document.getElementById(id);
+const phases = {draft:'予約編集中',preparing:'検証中',ready:'開始できます',printing:'印刷中',stopping:'停止待ち',checking:'状態取得中',watching:'現在の印刷を監視中',swapping:'Swap中',stopped:'停止しました',done:'すべて完了',error:'確認が必要です'};
+const tones = {ready:'tone-ok',done:'tone-ok',printing:'tone-run',watching:'tone-run',swapping:'tone-run',preparing:'tone-run',checking:'tone-run',stopping:'tone-run',error:'tone-err'};
+const states = {waiting:'待機',printing:'印刷中',finished:'完了',error:'要確認'};
+const printerStates = {IDLE:'待機中',RUNNING:'印刷中',PAUSE:'一時停止',FINISH:'完了',FAILED:'失敗',PREPARE:'準備中',SLICING:'スライス中'};
+const RUNNING = ['printing','stopping','watching','swapping'];
+let state = null, lastPhase = null, autoSeen = '', autoDone = '', pending = false, entryKey = '', jobKey = '', filamentKey = '', profileKey = '', recoveryKey = '', watchKey = '', thumbnailRun = '', revision = 0;
+const thumbnails = new Map();
+const busy = () => pending || (state && ['preparing','checking',...RUNNING].includes(state.phase));
+function error(message) { $('error').textContent = message; $('error').hidden = !message; }
+async function api(path, body, upload=false) {
+  const response = await fetch('/api/' + path, {method:body===undefined?'GET':'POST', headers:{'X-A1print-Token':token,...(upload?{}:{'Content-Type':'application/json'})}, body:body===undefined?undefined:upload?body:JSON.stringify(body)});
+  const result = await response.json();
+  if (!response.ok) throw new Error(result.error || '処理できませんでした。');
+  return result;
+}
+async function action(operation) {
+  if (pending) return;
+  pending = true; revision++; error(''); render();
+  try { state = await operation(); } catch(e) { error(e.message); }
+  finally { pending = false; render(); }
+}
+function element(tag, className, text) {
+  const node = document.createElement(tag); node.className = className;
+  if (text !== undefined) node.textContent = text; return node;
+}
+function button(text, title, operation, disabled, className='') {
+  const node = element('button',className,text); node.title = title; node.setAttribute('aria-label',title); node.disabled = disabled;
+  node.onclick = operation; return node;
+}
+function toggle(node, name, on) { node.classList[on?'add':'remove'](name); }
+function edit(entries) { action(() => api('entries',{entries:entries.map(e=>({id:e.id,copies:e.copies,speed_percent:e.speed_percent,filament:e.filament}))})); }
+function editEntry(id, changes) { edit(state.entries.map(e=>e.id===id?{...e,...changes}:e)); }
+function selectControl(label, choices, value, onChange, locked, visible=label) {
+  const field=element('label','',visible), select=element('select','');
+  select.setAttribute('aria-label',label); select.disabled=locked;
+  choices.forEach(([value,text])=>{const option=element('option','',text);option.value=value;select.append(option);});
+  select.value=value; select.onchange=()=>onChange(select.value);field.append(select);return field;
+}
+function durationLabel(seconds) {
+  if(seconds===null||seconds===undefined)return '不明';
+  const minutes=Math.ceil(seconds/60);return (minutes>=60?Math.floor(minutes/60)+'時間 ':'')+(minutes%60)+'分';
+}
+function scaled(job) { return job.estimated_seconds===null||job.estimated_seconds===undefined?null:job.estimated_seconds*100/(job.speed_percent||100); }
+async function loadThumbnail(img, path) {
+  try {
+    if(!thumbnails.has(path)) thumbnails.set(path,api(path.replace('/api/','')));
+    const result=await thumbnails.get(path);if(result.thumbnail)img.src=result.thumbnail;
+  } catch(e) { /* keep the neutral placeholder */ }
+}
+function plateLabel(plate) {
+  const match=plate.match(/plate_(\d+)/);return match?'プレート '+match[1]:plate;
+}
+function slotLabel(slot) {
+  const info=state.printer_status.ams_slots?.find(item=>item.slot===slot);
+  return 'スロット '+(slot+1)+(info?' · '+(info.present===false?'空':info.material||'種類不明')+(info.present!==false&&info.color?' #'+info.color.slice(0,6):''):'');
+}
+function swatch(info) {
+  const node=element('span','swatch');node.setAttribute('aria-hidden','true');
+  if(info&&info.present!==false&&info.color)node.style.background='#'+info.color.slice(0,6);
+  return node;
+}
+function renderProfiles(locked) {
+  const profiles=state.slicer_profiles;
+  const key=JSON.stringify(profiles);
+  if(key!==profileKey){
+    profileKey=key;const select=$('profileSelect');select.replaceChildren();
+    [["",'保存設定を使わない'],...profiles.items.map(p=>[p.name,p.name])].forEach(([value,label])=>{const option=element('option','',label);option.value=value;select.append(option);});
+    select.value=profiles.selected||'';
+    const selected=profiles.items.find(p=>p.name===profiles.selected);
+    if(selected){['Name','Executable','Machine','Process','Filament'].forEach(key=>$('profile'+key).value=selected[key.toLowerCase()]);}
+  }
+  ['Select','Name','Executable','Machine','Process','Filament','Save'].forEach(key=>$('profile'+key).disabled=locked);
+  $('profileOverride').hidden=!state.profile_override;
+  $('profileOverride').textContent=state.profile_override?'起動引数のスライサー・プロファイルが優先されています。保存設定を使うには引数なしで起動してください。':'';
+}
+function renderRecovery(locked) {
+  const recovery=state.recovery;
+  const open=Boolean(recovery)&&!recovery.requeued&&recovery.jobs.some(j=>j.state!=='finished')&&!RUNNING.includes(state.phase);
+  $('recoveryCard').hidden=!open;if(!recovery)return;
+  const counts={finished:0,waiting:0,unknown:0};recovery.jobs.forEach(j=>counts[j.state]=(counts[j.state]||0)+1);
+  $('recoveryState').textContent='完了 '+counts.finished+' · 未投入 '+counts.waiting+' · 結果不明 '+counts.unknown;
+  const key=JSON.stringify([recovery,locked]);
+  if(key!==recoveryKey){
+    recoveryKey=key;$('recoveryJobs').replaceChildren();
+    recovery.jobs.forEach(job=>{
+      const row=element('label','recoveryrow');
+      if(job.state==='unknown'){const box=document.createElement('input');box.type='checkbox';box.value=job.index;box.disabled=locked||recovery.requeued;box.setAttribute('aria-label',job.index+'番を再印刷');row.append(box);}
+      row.append(element('span',job.state==='finished'?'muted':'',job.index+'. '+job.name+' · '+(job.copy_index||1)+'回目 · '+plateLabel(job.plate)+' — '+({waiting:'未投入（予約に戻します）',finished:'完了',unknown:'結果不明：再印刷するならチェック'})[job.state]));$('recoveryJobs').append(row);
+    });
+  }
+  $('recoverySwaps').textContent='Swap: '+(recovery.swaps.length?recovery.swaps.map(s=>s.after_print+'枚完了後 '+(s.state==='finished'?'正常終了':'結果不明')).join(' / '):'投入記録なし');
+  $('requeue').disabled=locked||recovery.requeued||!recovery.jobs.some(j=>j.state!=='finished');
+}
+function renderWatch(locked) {
+  const watch=state.folder_watch||{folders:[],data:[],error:null};
+  $('watchCard').hidden=!watch.folders.length&&!watch.data.length;
+  $('watchFolders').textContent=watch.folders.length?'監視中: '+watch.folders.join(' / '):'監視は停止中です。保存済みのデータと依頼を表示しています。';
+  $('watchCount').textContent=watch.data.length+'ファイル';
+  $('watchError').hidden=!watch.error;$('watchError').textContent=watch.error||'';
+  const key=JSON.stringify([watch.data,locked]);if(key===watchKey)return;watchKey=key;
+  $('watchData').replaceChildren();
+  watch.data.forEach(item=>{
+    const name=item.origin.split('/').pop(),row=element('div','dataitem');
+    row.append(element('div','name',name),element('div','small muted',item.plates.length+'プレート · '+(item.state==='printed'?'印刷済み':'保存済み')+(item.archived?' · '+item.archived:'')));
+    if(item.error)row.append(element('div','notice',item.error));
+    (item.requests||[]).forEach((request,index)=>{
+      const finished=request.units.filter(u=>u.state==='finished').length,unknown=request.units.filter(u=>u.state==='unknown').length;
+      const history=element('details','');
+      const label=({captured:'追加待ち',draft:'未登録',queued:'待機',running:'実行中',blocked:'結果不明あり',finished:'完了',cancelled:'取消済み'})[request.state]||request.state;
+      history.append(element('summary','','依頼 '+(index+1)+' · '+request.copies+'回 × '+request.selection.length+'プレート · '+finished+'/'+request.units.length+'完了 · '+label));
+      if(unknown)history.append(element('p','notice',unknown+'件が結果不明です。実機を確認し、上部の「残りを予約に戻す」で再印刷するものだけ選択してください。'));
+      request.units.forEach(unit=>history.append(element('div','muted',unit.copy_index+'回目 · '+plateLabel(unit.plate)+' · '+({waiting:'未投入',running:'印刷中',finished:'完了',unknown:'結果不明'})[unit.state])));
+      row.append(history);
+    });
+    const form=element('details','');form.append(element('summary','','再印刷を予約'));
+    const field=element('label','mappingrow','回数'),copies=document.createElement('input');
+    copies.type='number';copies.min=1;copies.max=100;copies.value=1;copies.disabled=locked;
+    copies.setAttribute('aria-label',name+' の再印刷回数');field.append(copies);form.append(field);
+    const boxes=[];
+    item.plates.forEach(plate=>{
+      const label=element('label','check'),box=document.createElement('input');
+      box.type='checkbox';box.value=plate.plate;box.checked=true;box.disabled=locked;
+      box.setAttribute('aria-label',name+' の '+plateLabel(plate.plate)+' を再印刷');
+      label.append(box,element('span','',plateLabel(plate.plate)));form.append(label);boxes.push(box);
+    });
+    const submit=button('予約に追加',name+' の再印刷を予約',()=>action(()=>api('watch/reprint',{
+      id:item.id,copies:Number(copies.value),plates:boxes.filter(box=>box.checked).map(box=>box.value)})),locked);
+    boxes.forEach(box=>box.onchange=()=>{submit.disabled=locked||!boxes.some(item=>item.checked);});
+    form.append(submit);row.append(form);$('watchData').append(row);
+  });
+}
+function plannedSwaps() {
+  return Math.max(0,state.jobs.length-1)+Number($('swaplast').checked)+Number($('handoff').checked);
+}
+function liveRemaining() {
+  // Printer-reported minutes for the active job, aged by the time since that report.
+  const s=state.printer_status;
+  if(s.gcode_state!=='RUNNING'||typeof s.mc_remaining_time!=='number'||!state.status_updated_at)return null;
+  return Math.max(0,s.mc_remaining_time*60-(Date.now()-new Date(state.status_updated_at).getTime())/1000);
+}
+function remainingSeconds() {
+  if(!['printing','swapping'].includes(state.phase))return null;
+  let total=0;
+  for(const job of state.jobs){
+    if(job.state!=='waiting'&&job.state!=='printing')continue;
+    const estimate=scaled(job);if(estimate===null)return null;
+    const live=job.state==='printing'?liveRemaining():null;
+    total+=live===null?estimate:live;
+  }
+  return total;
+}
+function clockLabel(date) { return date.toLocaleString('ja-JP',{month:'numeric',day:'numeric',hour:'2-digit',minute:'2-digit'}); }
+function tabTitle(done) {
+  const base='A1 連続印刷',mark={done:'✓ 完了',error:'⚠ 要確認',stopped:'■ 停止'}[state.phase];
+  if(mark)return mark+' — '+base;
+  if(!RUNNING.includes(state.phase))return base;
+  if(!state.jobs.length)return '▶ '+phases[state.phase]+' — '+base;
+  const s=state.printer_status;
+  const percent=state.phase==='printing'&&s.gcode_state==='RUNNING'&&s.mc_percent!==undefined?' · '+s.mc_percent+'%':'';
+  return '▶ '+done+'/'+state.jobs.length+'枚'+percent+' — '+base;
+}
+function notifyPhase() {
+  // Only a transition observed by this tab out of a hardware operation is announced.
+  const previous=lastPhase;lastPhase=state.phase;
+  if(!RUNNING.includes(previous)||RUNNING.includes(state.phase))return;
+  if(!$('notify').checked||typeof Notification==='undefined'||Notification.permission!=='granted')return;
+  try{new Notification('A1 連続印刷: '+(phases[state.phase]||state.phase),{body:state.message,requireInteraction:state.phase==='error'});}catch(e){/* notification is best effort */}
+}
+function renderForecast() {
+  const jobs=state.jobs,box=$('forecast');box.replaceChildren();
+  if(!jobs.length){box.append(element('p','forecastnote',state.entries.length?'準備・検証すると枚数・交換回数・所要時間を表示します。':'まずファイルを追加してください。'));return;}
+  const swaps=plannedSwaps();
+  const known=jobs.every(j=>j.estimated_seconds!==null);
+  const seconds=known?jobs.reduce((sum,j)=>sum+scaled(j),0):null;
+  const stats=element('div','stats');
+  const stat=(label,value,cls='stat')=>{const node=element('div',cls);node.append(element('span','',label),element('b','',value));stats.append(node);};
+  stat('印刷','プレート '+jobs.length+'枚');
+  stat('Swap','交換 '+swaps+'回');
+  stat('印刷時間の目安',durationLabel(seconds)+(jobs.some(j=>j.speed_percent&&j.speed_percent!==100)?'（速度から概算）':''));
+  stat('フィラメント',(jobs.reduce((sum,j)=>sum+j.filament_usage.reduce((a,b)=>a+b,0),0)/1000).toFixed(2)+' m');
+  if(seconds!==null&&state.phase==='ready'&&!$('handoff').checked){
+    const end=new Date(Date.now()+(seconds+swaps*state.between_seconds)*1000);
+    stat('今開始した場合の終了',clockLabel(end)+'ごろ'+(swaps?' ＋ Swap所要時間':''),'stat wide');
+  }
+  const remaining=remainingSeconds();
+  if(remaining!==null)stat('残りの目安','あと '+durationLabel(remaining)+' · '+clockLabel(new Date(Date.now()+remaining*1000))+'ごろ終了（Swap所要時間を除く）','stat wide');
+  box.append(stats,element('p','forecastnote','必要な空プレート: 装填済み1枚 ＋ 交換用 '+swaps+'枚。'+($('handoff').checked?'現在の印刷の待ち時間は含みません。':'')));
+}
+function setFilament(use_ams, mapping) { action(() => api('filament',{use_ams,mapping})); }
+function renderTelemetry() {
+  const s=state.printer_status,box=$('telemetry');box.replaceChildren();
+  if(!s.gcode_state){box.textContent='未取得（取得しても印刷は始まりません）';box.className='small muted';return;}
+  box.className='';const list=element('dl','kv');
+  const row=(k,v)=>{if(v===null||v===undefined||v==='')return;list.append(element('dt','',k),element('dd','',v));};
+  row('状態',printerStates[s.gcode_state]||s.gcode_state);
+  row('ジョブ',s.subtask_name);
+  if(s.mc_percent!==undefined)row('進捗',s.mc_percent+'%'+(s.mc_remaining_time!==undefined?' · 残り '+s.mc_remaining_time+' 分':''));
+  if(s.layer_num!==undefined)row('層',s.layer_num+' / '+(s.total_layer_num??'?'));
+  if(s.nozzle_temper!==undefined||s.bed_temper!==undefined)row('温度','ノズル '+(s.nozzle_temper??'?')+'℃ · ベッド '+(s.bed_temper??'?')+'℃');
+  if(s.print_error)row('エラー',String(s.print_error));
+  box.append(list);
+}
+const sharedEntries = () => state.entries.filter(e=>e.filament===null);
+const maxFilament = entries => Math.max(0,...entries.flatMap(e=>(e.filaments||[]).map(f=>f.id)));
+const padded = (mapping, length) => Array.from({length:Math.max(1,mapping.length,length)},(_,i)=>mapping[i]??-1);
+function sharedType(index) {
+  // Name the material only when every reservation on the common setting agrees.
+  const kinds=new Set(sharedEntries().flatMap(e=>(e.filaments||[]).filter(f=>f.id===index+1).map(f=>(f.type||'').toUpperCase())));
+  return kinds.size===1&&[...kinds][0]?' '+[...kinds][0]:'';
+}
+function suggestionTarget(entry) {
+  // 'own' keeps the change inside this reservation; 'shared' edits the common mapping.
+  if(entry.filament!==null||!state.filament_settings.use_ams)return 'own';
+  const differs=(a,b)=>(a.type||'').toUpperCase()!==(b.type||'').toUpperCase();
+  const conflict=sharedEntries().some(other=>other.id!==entry.id&&(other.filaments||[]).some(f=>entry.filaments.some(mine=>mine.id===f.id&&differs(mine,f))));
+  return conflict?'own':'shared';
+}
+function applySuggestion(entry, items) {
+  const target=suggestionTarget(entry);
+  const base=target==='shared'?state.filament_settings.mapping:entry.filament&&entry.filament.use_ams?entry.filament.mapping:[];
+  const mapping=padded(base,maxFilament([entry]));
+  items.forEach(item=>{mapping[item.id-1]=item.slot;});
+  if(target==='shared')setFilament(true,mapping);else editEntry(entry.id,{filament:{use_ams:true,mapping}});
+}
+function entryAdvice(entry, locked) {
+  const nodes=[],warnings=entry.filament_warnings||[],unassigned=entry.unassigned||[];
+  const usesAms=(entry.filament===null?state.filament_settings:entry.filament).use_ams;
+  warnings.forEach(w=>nodes.push(element('div','notice small',w.problem==='empty'
+    ?'F'+w.id+' の割当て先のスロット '+(w.slot+1)+' は空と報告されています。'
+    :'F'+w.id+' は '+w.expected+' でスライスされていますが、スロット '+(w.slot+1)+' は '+w.loaded+' と報告されています。')));
+  if(unassigned.length)nodes.push(element('div','notice small','F'+unassigned.join('・F')+' の供給元が未割当てです。'+(usesAms?'':'複数フィラメントのプロジェクトにはAMS Liteの割当てが必要です。')));
+  const open=new Set([...unassigned,...warnings.map(w=>w.id)]);
+  if(!open.size)return nodes;
+  if(!entry.suggestion){
+    if(state.printer_status.ams_slots===undefined)nodes.push(element('div','small muted','「状態を取得」でAMS Liteの材料を読み込むと、割当ての候補を表示します。'));
+    return nodes;
+  }
+  const items=entry.suggestion.items.filter(item=>open.has(item.id));
+  const usable=items.filter(item=>item.slot!==null);
+  const basis={exact:'種類・色が一致',material:'種類が一致・色は異なる'};
+  const manual=items.filter(item=>item.slot===null).map(item=>'F'+item.id+(item.basis==='choose'?'（同じ種類のスロットが複数）':'（同じ種類のスロットなし）'));
+  if(usable.length){
+    const row=element('div','suggest');
+    row.append(element('span','','候補: '+usable.map(item=>'F'+item.id+' → スロット '+(item.slot+1)+'（'+basis[item.basis]+'）').join(' / ')));
+    row.append(button(suggestionTarget(entry)==='shared'?'共通設定に適用':'この予約だけに適用',entry.name+' に割当ての候補を適用',()=>applySuggestion(entry,usable),locked));
+    nodes.push(row);
+  }
+  if(manual.length)nodes.push(element('div','small muted','候補なし: '+manual.join('、')+'。手動で選んでください。'));
+  return nodes;
+}
+function renderFilament(locked) {
+  const filament=state.filament_settings,slots=state.printer_status.ams_slots;
+  toggle($('sourceExternal'),'on',!filament.use_ams);toggle($('sourceAms'),'on',filament.use_ams);
+  $('sourceExternal').setAttribute('aria-pressed',String(!filament.use_ams));$('sourceAms').setAttribute('aria-pressed',String(filament.use_ams));
+  $('sourceExternal').disabled=locked;$('sourceAms').disabled=locked;
+  $('amsSettings').hidden=!filament.use_ams;
+  $('amsBlock').hidden=slots===undefined&&!filament.use_ams;
+  $('amsInventory').replaceChildren();
+  if(Array.isArray(slots)&&slots.length){
+    slots.forEach(info=>{
+      const row=element('div','slot');row.append(swatch(info));
+      let text=slotLabel(info.slot);
+      if(info.present!==false&&info.nozzle_temp_min!==null&&info.nozzle_temp_max!==null&&info.nozzle_temp_min!==undefined)text+=' · '+info.nozzle_temp_min+'〜'+info.nozzle_temp_max+'℃';
+      row.append(element('span','',text));$('amsInventory').append(row);
+    });
+  }else $('amsInventory').append(element('p','small muted',Array.isArray(slots)?'AMS Liteが報告されていません。':'「状態を取得」で各スロットの材料を読み込みます。'));
+  $('amsdate').textContent=state.ams_updated_at?'取得: '+new Date(state.ams_updated_at).toLocaleString('ja-JP'):'';
+  const needed=maxFilament(sharedEntries()),labels=Array.from({length:needed},(_,i)=>sharedType(i));
+  const nextFilamentKey=JSON.stringify([filament,locked,slots,needed,labels]);
+  if(nextFilamentKey!==filamentKey){
+    filamentKey=nextFilamentKey; $('amsMappings').replaceChildren();
+    const mapping=padded(filament.mapping,needed);
+    mapping.forEach((slot,index)=>{
+      const row=element('div','mappingrow'), select=document.createElement('select');
+      select.setAttribute('aria-label','フィラメント '+(index+1)+' のAMS Liteスロット'); select.disabled=locked;
+      [-1,0,1,2,3].forEach(value=>{const option=element('option','',value<0?'未割当':slotLabel(value));option.value=value;select.append(option);});
+      select.value=slot;
+      select.onchange=()=>setFilament(true,mapping.map((old,i)=>i===index?Number(select.value):old));
+      row.append(element('span','','F'+(index+1)+(labels[index]||'')),select); $('amsMappings').append(row);
+    });
+  }
+  $('addFilament').disabled=locked||filament.mapping.length>=256;
+  $('removeFilament').disabled=locked||filament.mapping.length<=1;
+}
+function renderEntries(locked) {
+  const entries=state.entries,slots=state.printer_status.ams_slots;
+  const nextEntryKey = JSON.stringify([entries,locked,slots]);
+  if (nextEntryKey === entryKey) return;
+  entryKey = nextEntryKey; $('entries').replaceChildren();
+  entries.forEach((entry,index) => {
+    const row = element('div','entry'); row.append(element('span','index',index+1));
+    const title=element('div','');title.append(element('div','name',entry.name));
+    if(entry.plates)title.append(element('span','tag',entry.plates.map(plateLabel).join(', ')));
+    if(entry.unit_ids)title.append(element('span','tag','残り '+entry.unit_ids.length+'件（回数の追加は新しい依頼で）'));
+    if(entry.filaments){
+      const used=element('div','');
+      entry.filaments.forEach(f=>{const tag=element('span','tag fil');tag.append(swatch({color:f.color,present:true}),element('span','','F'+f.id+' '+(f.type||'種類不明')));used.append(tag);});
+      title.append(used);
+    }
+    row.append(title);
+    const countField=element('label','copies'), count = document.createElement('input'); count.type='number'; count.min=1; count.max=100; count.value=entry.copies; count.disabled=locked||Boolean(entry.unit_ids)||entry.copy_editable===false; count.setAttribute('aria-label',entry.name+' の印刷回数');
+    count.onchange=()=>{const copies=Number(count.value); if(!Number.isInteger(copies)||copies<1||copies>100){count.value=entry.copies;error('印刷回数は1〜100で指定してください。');return;} edit(entries.map(e=>e.id===entry.id?{...e,copies}:e));};
+    countField.append(count,element('span','','回'));row.append(countField);
+    const controls = element('div','controls');
+    const move = offset => {const changed=entries.slice(); [changed[index],changed[index+offset]]=[changed[index+offset],changed[index]];edit(changed);};
+    controls.append(button('↑','上に移動',()=>move(-1),locked||index===0,'ghost'),button('↓','下に移動',()=>move(1),locked||index===entries.length-1,'ghost'),button('×',entry.name+' を削除',()=>edit(entries.filter(e=>e.id!==entry.id)),locked,'ghost'));
+    row.append(controls);
+    const settings=element('div','entrysettings');
+    settings.append(selectControl(entry.name+' の速度',[['','速度: 変更なし'],['50','Silent 50%'],['100','Standard 100%'],['124','Sport 124%'],['166','Ludicrous 166%']],entry.speed_percent??'',value=>editEntry(entry.id,{speed_percent:value?Number(value):null}),locked,''));
+    const supply=entry.filament===null?'common':entry.filament.use_ams?'ams':'external';
+    settings.append(selectControl(entry.name+' の供給',[['common','フィラメント: 共通設定'],['external','外部スプール'],['ams','この予約だけAMS割当て']],supply,value=>editEntry(entry.id,{filament:value==='common'?null:{use_ams:value==='ams',mapping:value==='ams'?[-1]:[]}}),locked,''));
+    if(supply==='ams'){
+      const mapping=padded(entry.filament.mapping,maxFilament([entry]));
+      const group=element('div','entrymapping');
+      mapping.forEach((slot,i)=>{group.append(selectControl(entry.name+' の F'+(i+1),[-1,0,1,2,3].map(n=>[String(n),n<0?'未割当':slotLabel(n)]),String(slot),value=>editEntry(entry.id,{filament:{use_ams:true,mapping:mapping.map((n,k)=>k===i?Number(value):n)}}),locked,'F'+(i+1)));});
+      group.append(button('＋','この予約のフィラメント番号を追加',()=>editEntry(entry.id,{filament:{use_ams:true,mapping:[...mapping,-1]}}),locked||mapping.length>=256),button('−','この予約の末尾の番号を削除',()=>editEntry(entry.id,{filament:{use_ams:true,mapping:mapping.slice(0,-1)}}),locked||mapping.length<=1));
+      settings.append(group);
+    }
+    const advice=entryAdvice(entry,locked);
+    if(advice.length){const box=element('div','advice');box.append(...advice);settings.append(box);}
+    row.append(settings);$('entries').append(row);
+  });
+}
+function renderJobs() {
+  const nextJobKey = JSON.stringify(state.jobs);
+  if (nextJobKey === jobKey) return;
+  jobKey = nextJobKey; $('jobs').replaceChildren();
+  if (!state.jobs.length) $('jobs').append(element('div','empty','準備・検証すると、印刷する順にプレートが並びます。'));
+  state.jobs.forEach(job => {
+    const row=element('div','job '+job.state),info=element('div','');
+    const img=element('img','thumb');img.alt='';
+    if(job.thumbnail){img.loading='lazy';loadThumbnail(img,job.thumbnail);}
+    const assignment=job.use_ams?job.ams_mapping.map((slot,i)=>slot>=0?'F'+(i+1)+'→S'+(slot+1):'').filter(Boolean).join(' '):'外部スプール';
+    const material=job.filament_usage.map((mm,i)=>mm>0?'F'+(i+1)+' '+(mm/1000).toFixed(2)+' m':'').filter(Boolean).join(' / ');
+    info.append(element('div','name',job.name+' · '+plateLabel(job.plate)),
+      element('div','small muted',(job.copy_index||1)+'回目 · 目安 '+durationLabel(scaled(job))+(job.speed_percent?' ('+job.speed_percent+'%)':'')),
+      element('div','small muted',assignment+(material?' · '+material:'')));
+    row.append(element('span','index',job.index),img,info,element('span','jobstate '+job.state,states[job.state]||job.state));$('jobs').append(row);
+  });
+}
+function startBlockers(swapReady) {
+  const reasons=[],current=$('currentSwap').value;
+  if(!state.entries.length)reasons.push('印刷するファイルを追加してください');
+  else if(state.phase!=='ready'&&!RUNNING.includes(state.phase))reasons.push('「準備・検証」を実行してください');
+  const needsSwap=state.jobs.length>1||$('swaplast').checked||($('handoff').checked&&current==='none');
+  if(needsSwap&&!swapReady)reasons.push('TL-Swapの公式ファイルを登録してください');
+  if($('handoff').checked&&!current)reasons.push('いま印刷中のジョブにSwapが含まれるか選択してください');
+  if(!$('confirmed').checked)reasons.push('実機の確認にチェックしてください');
+  return reasons;
+}
+function render() {
+  if (!state) return;
+  const locked = busy(), entries = state.entries, running = RUNNING.includes(state.phase);
+  if(thumbnailRun!==state.run_id){thumbnailRun=state.run_id;thumbnails.clear();}
+  $('phase').textContent = phases[state.phase] || state.phase;
+  $('phase').className = 'pill ' + (tones[state.phase]||'');
+  $('message').textContent = state.message;
+  notifyPhase();
+  $('diagnostic').hidden=!state.diagnostic;
+  $('diagnostic').textContent=state.diagnostic?state.diagnostic.action+'（'+state.diagnostic.code+'）':'';
+  renderProfiles(locked);renderRecovery(locked);renderWatch(locked);renderFilament(locked);renderEntries(locked);renderJobs();renderTelemetry();
+
+  $('entrycount').textContent = entries.length ? entries.length + '件 · 上から順に印刷' : '0件';
+  toggle($('drop'),'compact',entries.length>0);
+  $('profilehint').textContent = state.profiles ? '' : 'STLを使う場合は右下の「STL用スライサー設定」を登録してください。';
+  $('files').disabled=locked; $('filelabel').style.opacity=locked?'.4':'1';
+
+  const done=state.jobs.filter(j=>j.state==='finished').length,verified=state.jobs.length>0;
+  document.title=tabTitle(done);
+  $('done').textContent=done; $('total').textContent=state.jobs.length; $('progress').max=state.jobs.length||1; $('progress').value=done;
+  $('jobcount').textContent=verified?'検証済み':'';
+  $('jobsummary').textContent=verified?state.jobs.length+'枚 · 完了 '+done:'';
+  toggle($('flow'),'running',running);
+  $('progressCard').hidden=!verified;
+
+  toggle($('step1'),'done',entries.length>0);toggle($('step1'),'current',!entries.length);
+  toggle($('step2'),'done',verified);toggle($('step2'),'current',entries.length>0&&!verified);
+  toggle($('step3'),'done',running||state.phase==='done');toggle($('step3'),'current',state.phase==='ready');
+  $('prepare').disabled=locked||!entries.length;
+  $('prepare').textContent=state.phase==='preparing'?'検証中…':verified?'もう一度 準備・検証':'準備・検証';
+  toggle($('prepare'),'primary',entries.length>0&&!verified);
+  const waitingOn=state.phase!=='draft'||!entries.length||!$('autoverify').checked?'':
+    entries.some(e=>(e.unassigned||[]).length)?'フィラメントの供給元が未割当ての予約があるため、自動検証を待っています。':
+    entries.every(e=>e.sliced===true)?'':'STL・未スライスの入力があるため、「準備・検証」を押してください。';
+  $('verifyhint').textContent=waitingOn;
+
+  const swapReady=state.swap.state!=='missing';
+  $('swapname').textContent=state.swap.name||'公式ファイルが未登録です';
+  const swapStates={missing:['未登録','bad'],ready:['原本一致','ok'],swapping:['実行中',''],finished:['正常終了','ok'],error:['実機を確認','bad']}[state.swap.state]||[state.swap.state,''];
+  $('swapstate').textContent=swapStates[0];$('swapstate').className='small '+swapStates[1];
+  $('swapfile').disabled=locked; $('swaplabel').style.opacity=locked?'.4':'1';
+  const swapConfirmed=$('swapConfirmed').checked;
+  $('swapConfirmed').disabled=locked;
+  $('swapnow').disabled=locked||!swapConfirmed||!swapReady;
+  $('swaplater').disabled=locked||!swapConfirmed||!swapReady;
+
+  $('confirmed').disabled=locked; $('currentSwap').disabled=locked; $('handoff').disabled=locked; $('swaplast').disabled=locked;
+  $('currentSwapField').hidden=!$('handoff').checked;
+  const blockers=running?[]:startBlockers(swapReady);
+  $('start').disabled=locked||state.phase!=='ready'||blockers.length>0;
+  $('start').textContent=running?'実行中…':$('handoff').checked?'終了を待ってから開始':'印刷を開始';
+  $('startBlockers').replaceChildren(...blockers.map(text=>element('li','',text)));
+  $('stop').disabled=pending||!['printing','watching','swapping'].includes(state.phase);
+  $('stop').hidden=!running;
+  $('status').disabled=locked;
+  $('statusdate').textContent=state.status_updated_at?'取得: '+new Date(state.status_updated_at).toLocaleString('ja-JP'):'';
+  renderForecast();
+}
+async function upload(files) {
+  if (busy() || !files.length) return;
+  await action(async()=>{let latest=state;try{for(const file of files){if(!/\.(stl|3mf)$/i.test(file.name))throw new Error('STL／3MFファイルを指定してください。'); latest=await api('upload?name='+encodeURIComponent(file.name),file,true);state=latest;render();}}finally{state=latest;}return latest;});
+  $('files').value='';
+}
+$('files').onchange=e=>upload([...e.target.files]);
+$('filelabel').onkeydown=e=>{if(e.key==='Enter'||e.key===' '){e.preventDefault();$('files').click();}};
+// Accept a drop anywhere so a near miss never makes the browser navigate to the file.
+const hasFiles=e=>Boolean(e.dataTransfer)&&[...e.dataTransfer.types].includes('Files');
+window.ondragover=e=>{if(!hasFiles(e))return;e.preventDefault();if(!busy())$('drop').classList.add('drag');};
+window.ondragleave=e=>{if(!e.relatedTarget)$('drop').classList.remove('drag');};
+window.ondrop=e=>{if(!hasFiles(e))return;e.preventDefault();$('drop').classList.remove('drag');upload([...e.dataTransfer.files]);};
+function preference(key, fallback, value) {
+  try{
+    if(value===undefined){const saved=localStorage.getItem(key);return saved===null?fallback:saved==='1';}
+    localStorage.setItem(key,value?'1':'0');
+  }catch(e){/* storage is optional */}
+  return value===undefined?fallback:value;
+}
+function maybeAutoVerify() {
+  // Offline verification only. One stable poll must pass so a batch of edits settles first.
+  if(!$('autoverify').checked||pending||state.phase!=='draft'||!state.entries.length||state.jobs.length)return;
+  if(!state.entries.every(e=>e.sliced===true)||state.entries.some(e=>(e.unassigned||[]).length))return;
+  const key=JSON.stringify([state.entries.map(e=>[e.id,e.copies,e.speed_percent,e.filament,e.plates]),state.filament_settings]);
+  if(key===autoDone)return;
+  if(key!==autoSeen){autoSeen=key;return;}
+  autoDone=key;action(()=>api('prepare',{}));
+}
+$('autoverify').checked=preference('a1print-autoverify',true);
+$('autoverify').onchange=()=>{preference('a1print-autoverify',true,$('autoverify').checked);render();};
+$('notify').checked=typeof Notification!=='undefined'&&Notification.permission==='granted'&&preference('a1print-notify',false);
+$('notify').onchange=async()=>{
+  const box=$('notify');
+  if(box.checked){
+    if(typeof Notification==='undefined'){box.checked=false;error('このブラウザはデスクトップ通知に対応していません。');}
+    else if(await Notification.requestPermission()!=='granted'){box.checked=false;error('ブラウザの設定で通知が許可されていません。');}
+  }
+  preference('a1print-notify',false,box.checked);
+};
+$('prepare').onclick=()=>{if(state.jobs.some(j=>j.state==='finished')&&!window.confirm('完了したプレートも再び予約されます。印刷済みの予約を削除しましたか？'))return;action(()=>api('prepare',{}));};
+$('confirmed').onchange=render; $('swapConfirmed').onchange=render;
+$('start').onclick=()=>{
+  const body={confirmed:$('confirmed').checked,wait_current:$('handoff').checked,current_swap:$('handoff').checked?$('currentSwap').value:null,swap_after_last:$('swaplast').checked};
+  action(()=>api('start',body));
+};
+$('handoff').onchange=render; $('currentSwap').onchange=render; $('swaplast').onchange=render;
+$('sourceExternal').onclick=()=>{if(state.filament_settings.use_ams)setFilament(false,[]);};
+$('sourceAms').onclick=()=>{if(!state.filament_settings.use_ams)setFilament(true,[-1]);};
+$('addFilament').onclick=()=>setFilament(true,[...(state.filament_settings.mapping.length?state.filament_settings.mapping:[-1]),-1]);
+$('removeFilament').onclick=()=>setFilament(true,state.filament_settings.mapping.slice(0,-1));
+$('status').onclick=()=>action(()=>api('status',{}));
+$('swapnow').onclick=()=>action(()=>api('swap',{confirmed:$('swapConfirmed').checked}));
+$('swaplater').onclick=()=>{
+  if(!window.confirm('いま印刷中のジョブにSwapが含まれていないことを確認しましたか？'))return;
+  action(()=>api('swap',{confirmed:$('swapConfirmed').checked,wait_current:true,current_swap:'none'}));
+};
+$('swapfile').onchange=()=>{const file=$('swapfile').files[0];if(file&&!busy())action(()=>api('upload?role=swap&name='+encodeURIComponent(file.name),file,true));$('swapfile').value='';};
+$('swaplabel').onkeydown=e=>{if(e.key==='Enter'||e.key===' '){e.preventDefault();if(!busy())$('swapfile').click();}};
+$('stop').onclick=()=>{if(window.confirm('以降の投入とSwapを止めます。いま印刷中のジョブは止まりません（本体またはStudioで操作）。続けますか？'))action(()=>api('stop',{}));};
+$('requeue').onclick=()=>{
+  const unknown_indices=[...$('recoveryJobs').querySelectorAll('input:checked')].map(box=>Number(box.value));
+  action(()=>api('requeue',{unknown_indices}));
+};
+$('profileSelect').onchange=()=>action(()=>api('profile',{selected:$('profileSelect').value||null}));
+$('profileSave').onclick=()=>{
+  const profile=Object.fromEntries(['Name','Executable','Machine','Process','Filament'].map(key=>[key.toLowerCase(),$('profile'+key).value]));
+  action(()=>api('profile',{profile}));
+};
+async function poll(){if(!pending){const version=revision;try{const latest=await api('state');if(!pending&&version===revision){state=latest;render();maybeAutoVerify();}}catch(e){if(!pending&&version===revision)error('GUIに接続できません。起動コマンドが動いているか確認してください。');}}setTimeout(poll,1000);}
+poll();
+</script>
+</body>
+</html>

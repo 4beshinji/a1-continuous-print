@@ -1,0 +1,28 @@
+[project]
+name = "a1swap"
+version = "0.2.0"
+description = "Bambu Studio A1/TL-Swap export verifier and small continuous print CLI"
+license = "MIT"
+license-files = ["LICENSE"]
+requires-python = ">=3.11"
+dependencies = ["paho-mqtt>=2.1,<3"]
+
+[project.scripts]
+a1swap = "a1swap.cli:main"
+a1print = "a1print.orchestrator:main"
+a1print-gui = "a1print.gui:main"
+
+[dependency-groups]
+dev = [
+    "pytest>=8",
+]
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build.targets.wheel]
+packages = ["a1swap", "a1print"]
+
+[tool.hatch.build.targets.sdist]
+exclude = ["*.AppImage", "dist/", "plates/", "models/", "config.toml", "queue_*/", "TL swap A1 kit/"]

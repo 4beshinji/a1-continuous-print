@@ -1,0 +1,20 @@
+# Copy to config.toml (ignored by Git). Required only with --start.
+# Environment overrides: A1_HOST, A1_SERIAL, A1_ACCESS_CODE.
+[printer]
+host = ""
+serial = ""
+access_code = ""
+ftps_port = 990
+mqtt_port = 8883
+
+# Optional a1print-gui startup defaults. Command-line arguments win.
+# Read at GUI startup without using the [printer] credentials above.
+# Relative paths are resolved against this file's folder.
+# [gui]
+# watch_dirs = ["./queue_folder"]
+# port = 8765
+# open_browser = true
+# timeout = 43200
+# between_seconds = 5
+# swap_timeout = 600
+# swap_job = "./TL swap A1 kit/A1 auto-swap test Gcode.3mf"

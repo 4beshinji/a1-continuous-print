@@ -1,0 +1,29 @@
+# secrets — printer access code lives here
+config.toml
+.env
+
+# sliced output
+plates/
+*.gcode
+*.gcode.3mf
+*.gcode*.3mf
+
+# Local models (third-party works; do not redistribute)
+models/
+
+# Local slicer executables
+*.AppImage
+
+# python
+__pycache__/
+*.pyc
+.venv/
+*.egg-info/
+.ruff_cache/
+
+# editor
+.vscode/
+.idea/
+
+# Local vendor kit (includes vendor 3MFs; do not redistribute)
+TL swap A1 kit/
